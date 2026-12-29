@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-title" content="Bratan">
+<title>Bratan</title>
+<style>
+body{font:20px -apple-system,sans-serif;background:#111;color:#eee;margin:0;padding:16px;text-align:center}
+button,input,#link{font-size:22px;width:100%;box-sizing:border-box;padding:16px;margin:6px 0;border-radius:14px;border:0}
+input{background:#333;color:#fff}#mic{background:#2a7;color:#fff;font-size:30px;padding:30px}
+#stop{background:#c33;color:#fff}#link{display:none;background:#36c;color:#fff;text-decoration:none}
+#out{min-height:120px;white-space:pre-wrap;margin:16px 0}
+</style></head><body>
+<h2>БРАТАН</h2>
+<div id="out">Тисни кнопку, братику</div>
+<a id="link" target="_blank" rel="noopener">Відкрити</a>
+<button id="mic">🎤 Говорити</button>
+<input id="q" placeholder="або напиши / надиктуй тут">
+<button id="send">Відправити</button>
+<button id="stop">СТОП</button>
+<button id="key">Ключ Gemini</button>
+<script>
+var $=function(i){return document.getElementById(i)};
+var player=new Audio(),timers=[],turn=0,rec=null;
+var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+speechSynthesis.getVoices();
+
+function say(t){
+  $('out').textContent=t;speechSynthesis.cancel();
+  var u=new SpeechSynthesisUtterance(t);u.lang='uk-UA';u.pitch=0.6;u.rate=1;
+  var v=speechSynthesis.getVoices().filter(function(v){return v.lang.indexOf('uk')==0})[0];
+  if(v)u.voice=v;
+  speechSynthesis.speak(u);
+}
+function stop(){turn++;speechSynthesis.cancel();player.pause();if(rec)rec.abort();}
+function link(url,text){var a=$('link');a.href=url;a.textContent=text;a.style.display='block';}
+function json(url,opt){return fetch(url,opt).then(function(r){if(!r.ok)throw new Error(r.status);return r.json()})}
+
+function gemini(rules,question){
+  var key='';try{key=localStorage.getItem('gkey')||''}catch(e){}
+  if(!key)return Promise.reject(new Error('nokey'));
+  function ask(model){return json('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{
+    method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
+    body:JSON.stringify({systemInstruction:{parts:[{text:rules}]},contents:[{parts:[{text:question}]}]})
+  }).then(function(d){return d.candidates[0].content.parts.map(function(p){return p.text||''}).join('').replace(/[*#]/g,'')})}
+  return ask('gemini-3.5-flash-lite').catch(function(){return ask('gemini-3.8-flash')});
+}
+
+async function handle(raw){
+  var c=raw.toLowerCase().replace(/^\s*(братан|bratan)[\s,]*/,'').replace(/[?.!]+$/,'').trim();
+  if(!c)return say('Ну, кажи, братику');
+  stop();var id=turn;$('link').style.display='none';
+  var now=new Date(),m;
+  try{
+    if(/^(стоп|зупини|вимкни)/.test(c))return;
+    if(/аптек|найближч|адрес|де знаходиться/.test(c)){
+      link('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(c),'Відкрити карту');
+      return say('Тисни на карту, братику');}
+    if((m=c.match(/(?:фільм|мультфільм|мультик|серіал)\s+(.+)/))){
+      link('https://www.google.com/search?q='+encodeURIComponent(m[1]+' фільм site:youtube.com OR site:megogo.net OR site:sweet.tv'),'Де подивитися');
+      return say('Знайшов, де глянути. Тисни');}
+    if((m=c.match(/^(?:постав|увімкни|покажи|пісню|відео|ютуб)\s+(?!таймер|радіо|музик|погод|новин)(.+)/))){
+      link('https://m.youtube.com/results?search_query='+encodeURIComponent(m[1]),'Відкрити YouTube');
+      return say('Тисни на кнопку і вибирай, бляха');}
+    if(/таймер/.test(c)){
+      var n=+((c.match(/\d+/)||[1])[0]),sec=/секунд/.test(c);
+      timers.push(setTimeout(function(){say('Альо, час вийшов! Ворушися, бляха!')},n*(sec?1000:60000)));
+      return say('Засік '+n+(sec?' секунд':' хвилин'));}
+    if(/котра|скільки часу/.test(c))return say('Зараз '+now.toLocaleTimeString('uk-UA',{hour:'2-digit',minute:'2-digit'}));
+    if(/яке сьогодні число|який сьогодні день|яка сьогодні дата/.test(c))return say('Сьогодні '+now.toLocaleDateString('uk-UA',{day:'numeric',month:'long',year:'numeric'}));
+    if(/новин/.test(c)){link('https://censor.net/ua/news','Новини Цензор.НЕТ');return say('Свіжак на Цензорі, тисни');}
+    if(/погод/.test(c)){
+      var skip='яка який скажи покажи мені будь ласка зараз сьогодні там надворі на вулиці у в для по місті а'.split(' ');
+      var city=c.split(' ').filter(function(w){return skip.indexOf(w)<0&&w.indexOf('погод')!=0}).join(' ')||'Суми';
+      var name=await gemini('Напиши лише назву населеного пункту в називному відмінку.',city).catch(function(){return city});
+      var g=(await json('https://geocoding-api.open-meteo.com/v1/search?count=1&language=uk&name='+encodeURIComponent(name.trim()))).results[0];
+      var w=(await json('https://api.open-meteo.com/v1/forecast?current_weather=true&latitude='+g.latitude+'&longitude='+g.longitude)).current_weather;
+      if(id==turn)say(g.name+': '+Math.round(w.temperature)+' градусів, вітер '+Math.round(w.windspeed)+' кілометрів за годину');
+      return;}
+    if(/радіо|музик/.test(c)){
+      say('Шукаю хвилю');
+      var s=await json('https://all.api.radio-browser.info/json/stations/search?countrycode=UA&codec=MP3&is_https=true&hidebroken=true&order=clickcount&reverse=true&limit=20');
+      if(id!=turn)return;
+      player.src=s[Math.floor(Math.random()*s.length)].url_resolved;
+      player.play().catch(function(){$('out').textContent='Натисни ще раз кнопку «Увімкнути радіо»';
+        var a=$('link');a.removeAttribute('href');a.textContent='Увімкнути радіо';a.style.display='block';a.onclick=function(){player.play()};});
+      return;}
+    say('Щас подумаю');
+    var ans=await gemini('Тебе звуть Братан, ти чоловік. Говори українською на ти, як давній кореш, з гумором, можна помірно матюкатися. '
+      +'Не принижуй людей за походження, стать, віру чи хворобу. Спочатку правдива відповідь по суті, потім жарт. '
+      +"Про здоров'я й небезпеку серйозно. До 6 речень, без розмітки. Сьогодні "+now.toLocaleDateString('uk-UA')+'.',c);
+    if(id==turn)say(ans);
+  }catch(e){if(id==turn)say(e.message=='nokey'?'Спочатку встав ключ Gemini':'Ой, бляха, щось не вийшло. Спробуй ще раз');}
+}
+
+function unlock(){speechSynthesis.speak(new SpeechSynthesisUtterance(''));}
+$('mic').onclick=function(){
+  unlock();stop();
+  if(!SR){$('q').focus();$('out').textContent='Тисни мікрофон на клавіатурі й диктуй';return;}
+  rec=new SR();rec.lang='uk-UA';
+  rec.onresult=function(e){handle(e.results[0][0].transcript)};
+  rec.onerror=function(){$('out').textContent='Не почув. Дозволь мікрофон або надиктуй у поле';};
+  $('out').textContent='Слухаю...';rec.start();
+};
+$('send').onclick=function(){unlock();var t=$('q').value;$('q').value='';$('q').blur();handle(t)};
+$('q').onkeydown=function(e){if(e.key=='Enter')$('send').click()};
+$('stop').onclick=function(){stop();timers.forEach(clearTimeout);$('out').textContent='Мовчу';};
+$('key').onclick=function(){var k=prompt('Встав ключ Gemini');if(k)try{localStorage.setItem('gkey',k.trim())}catch(e){alert('Вимкни приватний режим')}};
+</script></body></html>
